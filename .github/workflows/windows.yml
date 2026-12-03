@@ -1,0 +1,72 @@
+name: Windows Qt 6.11
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  windows:
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - compiler: mingw
+            arch: win64_mingw
+          - compiler: msvc
+            arch: win64_msvc2022_64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.11.0'
+          arch: ${{ matrix.arch }}
+          cache: true
+          tools: ${{ matrix.compiler == 'mingw' && 'tools_mingw1310' || '' }}
+      - if: matrix.compiler == 'msvc'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - if: matrix.compiler == 'mingw'
+        shell: pwsh
+        run: |
+          $tools = Join-Path $env:QT_ROOT_DIR '../../Tools'
+          $gcc = Get-ChildItem $tools -Recurse -Filter g++.exe | Select-Object -First 1
+          if (!$gcc) { throw 'Qt MinGW compiler not found' }
+          $gcc.Directory.FullName >> $env:GITHUB_PATH
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force logs | Out-Null
+          $env:CC = if ('${{ matrix.compiler }}' -eq 'mingw') {'gcc'} else {'cl'}
+          $env:CXX = if ('${{ matrix.compiler }}' -eq 'mingw') {'g++'} else {'cl'}
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release 2>&1 | Tee-Object logs/configure.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build build 2>&1 | Tee-Object logs/build.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ctest --test-dir build --output-on-failure 2>&1 | Tee-Object logs/test.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - shell: pwsh
+        run: |
+          $source = Join-Path $PWD 'QtParentalControl.pro'
+          New-Item -ItemType Directory -Force 'shadow build' | Out-Null
+          Push-Location 'shadow build'
+          qmake $source 'CONFIG+=release' 'CONFIG-=debug'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ('${{ matrix.compiler }}' -eq 'mingw') { mingw32-make -j2 } else { nmake }
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Pop-Location
+      - shell: pwsh
+        run: ./scripts/package-windows.ps1 -Exe build/parent_server.exe -Compiler '${{ matrix.compiler }}'
+      - run: python scripts/check-pe.py dist/parent_server.exe ${{ matrix.compiler }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs-${{ matrix.compiler }}
+          path: logs/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: QtParentalControl-${{ matrix.compiler }}
+          path: |
+            dist/
+            package-hashes.csv
+      - uses: actions/upload-artifact@v4
+        with:
+          name: symbols-${{ matrix.compiler }}
+          path: symbols/
