@@ -14,3 +14,13 @@ android {
 }
 HEADERS += timer.hpp protocol.hpp
 win32:INCLUDEPATH += $$PWD
+# Единые параметры защиты для Windows.
+win32-g++ {
+ QMAKE_CXXFLAGS += -fstack-protector-strong
+ QMAKE_LFLAGS += -Wl,--dynamicbase,--nxcompat,--high-entropy-va
+}
+win32-msvc {
+ QMAKE_CXXFLAGS += /GS /guard:cf
+ QMAKE_LFLAGS += /guard:cf /DYNAMICBASE /NXCOMPAT /HIGHENTROPYVA
+ QMAKE_LFLAGS += /MANIFESTINPUT:\"$$shell_path($$PWD/app.manifest)\"
+}

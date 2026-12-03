@@ -1,0 +1,3 @@
+address exit=0
+undefined exit=0
+thread exit=0
