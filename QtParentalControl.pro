@@ -1,0 +1,14 @@
+QT += core widgets network
+CONFIG += c++20
+CONFIG -= console
+TEMPLATE = app
+android {
+ TARGET = parent_client
+ SOURCES += client.cpp
+} else {
+ TARGET = parent_server
+ SOURCES += server.cpp
+ win32-g++:LIBS += -luser32
+ win32-msvc:LIBS += user32.lib
+}
+HEADERS += timer.hpp protocol.hpp
