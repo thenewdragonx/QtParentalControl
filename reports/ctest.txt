@@ -1,0 +1,8 @@
+Internal ctest changing into directory: /tmp/qpc-build
+Test project /tmp/qpc-build
+    Start 1: timer
+1/1 Test #1: timer ............................   Passed    0.12 sec
+
+100% tests passed, 0 tests failed out of 1
+
+Total Test time (real) =   0.13 sec
