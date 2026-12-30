@@ -84,12 +84,22 @@ jobs:
               Pop-Location
             }
           }
+      - name: Validate embedded server manifest (CMake and qmake)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $server = @(Get-ChildItem "shadow server" -Recurse -Filter parent_server.exe -File)
+          if ($server.Count -ne 1) { throw "Expected one qmake server EXE" }
+          python scripts/check_windows_manifest.py build/parent_server.exe $server[0].FullName 2>&1 | Tee-Object logs/manifest.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Package Windows server and audit direct imports
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           ./scripts/package-windows.ps1 -Exe build/parent_server.exe -Compiler '${{ matrix.compiler }}' 2>&1 | Tee-Object logs/package.txt
           python scripts/check-pe.py dist/parent_server.exe '${{ matrix.compiler }}' 2>&1 | Tee-Object logs/pe.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python scripts/check_windows_manifest.py dist/parent_server.exe 2>&1 | Tee-Object logs/manifest-packaged.txt
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $kind = if ('${{ matrix.compiler }}' -eq 'mingw') {'pe-gnu'} else {'pe-msvc'}
           python scripts/ci_checks.py native --kind $kind --bundle dist dist/parent_server.exe build/parent_client.exe 2>&1 | Tee-Object logs/imports.txt
