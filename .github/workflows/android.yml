@@ -51,15 +51,7 @@ jobs:
         run: |
           set -euo pipefail
           python -m pip install -r scripts/ci-requirements-qt.txt 2>&1 | tee logs/aqt.txt
-          python -m aqt list-qt linux android --arch "$QT_VERSION" 2>&1 | tee logs/qt-arch.txt
-          python -m aqt install-qt linux desktop "$QT_VERSION" linux_gcc_64 --outputdir "$RUNNER_TEMP/qpc-qt" 2>&1 | tee logs/qt-host.txt
-          python -m aqt install-qt linux android "$QT_VERSION" android_arm64_v8a --outputdir "$RUNNER_TEMP/qpc-qt" 2>&1 | tee logs/qt-android.txt
-          host="$RUNNER_TEMP/qpc-qt/$QT_VERSION/gcc_64"
-          target="$RUNNER_TEMP/qpc-qt/$QT_VERSION/android_arm64_v8a"
-          test "$("$host/bin/qmake" -query QT_VERSION)" = "$QT_VERSION"
-          test -f "$target/lib/cmake/Qt6/qt.toolchain.cmake"
-          echo "QT_HOST_PATH=$host" >> "$GITHUB_ENV"
-          echo "QT_ROOT_DIR=$target" >> "$GITHUB_ENV"
+          python scripts/android_ci_qt.py --version "$QT_VERSION" --output "$RUNNER_TEMP/qpc-qt" --logs logs 2>&1 | tee logs/qt-install.txt
       - name: Build debug APK (no production signing key)
         shell: bash
         env:
@@ -68,7 +60,7 @@ jobs:
           set -euo pipefail
           test -d "$ANDROID_SDK_ROOT"
           test -d "$ANDROID_NDK_ROOT"
-          cmake -S . -B build-android -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=OFF -DQPC_ANDROID_ROLE="$QPC_ROLE" -DQT_ANDROID_BUILD_ALL_ABIS=OFF -DQT_HOST_PATH="$QT_HOST_PATH" -DCMAKE_TOOLCHAIN_FILE="$QT_ROOT_DIR/lib/cmake/Qt6/qt.toolchain.cmake" -DANDROID_SDK_ROOT="$ANDROID_SDK_ROOT" -DANDROID_NDK_ROOT="$ANDROID_NDK_ROOT" -DQT_ANDROID_TARGET_SDK_VERSION="$ANDROID_API" -DQT_ANDROID_COMPILE_SDK_VERSION="$ANDROID_API" 2>&1 | tee logs/configure.txt
+          cmake -S . -B build-android -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=OFF -DQPC_ANDROID_ROLE="$QPC_ROLE" -DQPC_EXACT_QT_VERSION="$QT_VERSION" -DQT_ANDROID_ABIS=arm64-v8a -DQT_ANDROID_BUILD_ALL_ABIS=OFF -DQT_HOST_PATH="$QT_HOST_PATH" -DCMAKE_TOOLCHAIN_FILE="$QT_ROOT_DIR/lib/cmake/Qt6/qt.toolchain.cmake" -DANDROID_SDK_ROOT="$ANDROID_SDK_ROOT" -DANDROID_NDK_ROOT="$ANDROID_NDK_ROOT" -DQT_ANDROID_TARGET_SDK_VERSION="$ANDROID_API" -DQT_ANDROID_COMPILE_SDK_VERSION="$ANDROID_API" 2>&1 | tee logs/configure.txt
           cmake --build build-android --target apk --parallel 2 2>&1 | tee logs/build.txt
       - name: Verify and stage exactly one test APK
         shell: bash
@@ -84,7 +76,7 @@ jobs:
           readelf="$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
           python scripts/ci_checks.py apk --role "$QPC_ROLE" --aapt "$tools/aapt" --apksigner "$tools/apksigner" --readelf "$readelf" "${apks[0]}" 2>&1 | tee logs/apk-check.txt
           mkdir -p dist
-          cp "${apks[0]}" "dist/QtParentalControl-0.9.1-Beta-$ARTIFACT_ROLE-arm64-debug.apk"
+          cp "${apks[0]}" "dist/QtParentalControl-0.9.2-Beta-$ARTIFACT_ROLE-arm64-debug.apk"
           sha256sum dist/*.apk | tee dist/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         if: always()
