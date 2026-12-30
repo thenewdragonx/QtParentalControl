@@ -13,6 +13,7 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import android_ci_sdk as sdk
+import android_ci_qt as qt
 import check_windows_manifest as manifest
 import ci_checks
 
@@ -105,6 +106,75 @@ class SdkTests(unittest.TestCase):
             self.populate()
             self.assertEqual(sdk.main(), 0)
             self.assertIn(f"ANDROID_NDK_ROOT={self.root / 'ndk' / self.ndk}", envfile.read_text())
+
+class QtKitTests(unittest.TestCase):
+    version = "6.11.2"
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name) / "Qt with spaces"
+        self.logs = Path(temp.name) / "logs"
+        self.host = self.root / self.version / "gcc_64"
+        self.target = self.root / self.version / "android_arm64_v8a"
+    def file(self, path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("fixture")
+    def populate(self):
+        for path in (self.host / "bin/qmake", self.host / "lib/cmake/Qt6/Qt6Config.cmake",
+                     self.target / "lib/cmake/Qt6/qt.toolchain.cmake",
+                     self.target / "lib/cmake/Qt6/Qt6Config.cmake",
+                     self.target / "lib/cmake/Qt6/Qt6ConfigVersion.cmake",
+                     *[self.target / f"lib/libQt6{m}_arm64-v8a.so"
+                       for m in ("Core", "Gui", "Widgets", "Network")]):
+            self.file(path)
+    def test_exact_host_and_target_commands(self):
+        cmds = qt.commands(self.version, self.root)
+        self.assertEqual(cmds["qt-arch.txt"][3:], ["list-qt", "all_os", "android", "--arch", self.version])
+        self.assertEqual(cmds["qt-host.txt"][3:8], ["install-qt", "linux", "desktop", self.version, "linux_gcc_64"])
+        self.assertEqual(cmds["qt-android.txt"][3:8], ["install-qt", "all_os", "android", self.version, "android_arm64_v8a"])
+        self.assertEqual(cmds["qt-host.txt"][-1], str(self.root))
+        self.assertEqual(cmds["qt-android.txt"][-1], str(self.root))
+    def test_invalid_version_rejected(self):
+        for version in ("6.11", "6.12.0", "latest", "6.11.2;bad"):
+            with self.assertRaises(ValueError):
+                qt.commands(version, self.root)
+    def test_verify_matching_kits(self):
+        self.populate()
+        with patch.object(qt.subprocess, "check_output", return_value=self.version+"\n"), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(qt.verify_kits(self.root, self.version), {"QT_HOST_PATH": self.host, "QT_ROOT_DIR": self.target})
+    def test_missing_target_library_rejected(self):
+        self.populate()
+        (self.target / "lib/libQt6Network_arm64-v8a.so").unlink()
+        with self.assertRaises(ValueError):
+            qt.verify_kits(self.root, self.version)
+    def test_wrong_host_version_rejected(self):
+        self.populate()
+        with patch.object(qt.subprocess, "check_output", return_value="6.11.1"), self.assertRaises(ValueError):
+            qt.verify_kits(self.root, self.version)
+    def test_install_order_and_only_list_diagnostic(self):
+        with patch.object(qt, "logged_run") as run, patch.object(qt, "verify_kits", return_value={"verified": True}) as verify:
+            self.assertEqual(qt.prepare(self.version, self.root, self.logs), {"verified": True})
+            self.assertEqual([c.kwargs["diagnostic"] for c in run.call_args_list], [True, False, False])
+            self.assertEqual([c.args[1].name for c in run.call_args_list], ["qt-arch.txt", "qt-host.txt", "qt-android.txt"])
+            verify.assert_called_once_with(self.root, self.version)
+    def test_install_failure_prevents_verification(self):
+        with patch.object(qt, "logged_run", side_effect=[None, subprocess.CalledProcessError(1, ["aqt"])]) as run, patch.object(qt, "verify_kits") as verify:
+            with self.assertRaises(subprocess.CalledProcessError):
+                qt.prepare(self.version, self.root, self.logs)
+            self.assertEqual(run.call_count, 2)
+            verify.assert_not_called()
+    def test_diagnostic_failure_is_logged_and_nonfatal(self):
+        self.logs.mkdir()
+        log = self.logs / "diagnostic.txt"
+        with contextlib.redirect_stdout(io.StringIO()):
+            qt.logged_run([sys.executable, "-c", "print('fixture failure'); raise SystemExit(1)"], log, diagnostic=True)
+        self.assertIn("fixture failure", log.read_text())
+    def test_install_failure_is_logged_and_fatal(self):
+        self.logs.mkdir()
+        log = self.logs / "install.txt"
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(subprocess.CalledProcessError):
+            qt.logged_run([sys.executable, "-c", "print('fixture failure'); raise SystemExit(1)"], log)
+        self.assertIn("fixture failure", log.read_text())
 
 class ManifestTests(unittest.TestCase):
     raw = (ROOT / "app.manifest").read_bytes()
