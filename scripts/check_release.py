@@ -13,6 +13,12 @@ code=parts[0]*10000+parts[1]*100+parts[2]
 assert c.count(f'QT_ANDROID_VERSION_CODE {code}')==2
 assert (root/'QtParentalControl.pro').read_text().count(f'ANDROID_VERSION_CODE = {code}')==2
 assert (root/'windows.rc').read_text().count('VERSION '+','.join(map(str,(*parts,0))))==2
+assert '/MANIFESTINPUT' not in c
+assert '/MANIFEST:NO' in c
+qmake=(root/'QtParentalControl.pro').read_text()
+assert '/MANIFESTINPUT' not in qmake and '/MANIFEST:NO' in qmake
+assert 'CONFIG -= embed_manifest_exe' in qmake
+assert '1 24 "app.manifest"' in (root/'windows.rc').read_text()
 host=set(re.findall(r'add_test\(NAME (\w+) COMMAND',c))
 portable=set(re.search(r'for test in ([\w ]+); do',(root/'scripts/test_portable.sh').read_text())[1].split())
 assert portable and portable<=host

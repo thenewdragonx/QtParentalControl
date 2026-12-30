@@ -126,7 +126,7 @@ int main(int argc,char **argv){
     qpc::RosterResult roster;
     QHash<QString,ClientDevice> devices;
     QWidget w;
-    w.setWindowTitle("Родительский контроль — 0.9.0 Beta");
+    w.setWindowTitle("Родительский контроль — 0.9.1 Beta");
     auto outer=new QVBoxLayout(&w);outer->setContentsMargins(0,0,0,0);
     auto scroll=new QScrollArea;scroll->setWidgetResizable(true);scroll->setFrameShape(QFrame::NoFrame);
     auto content=new QWidget;auto layout=new QVBoxLayout(content);

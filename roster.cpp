@@ -80,7 +80,8 @@ bool Roster::commit(QSettings& settings,const QMap<QString,PairingRecord>& repla
             if(!vault_.seal("client",plain,handle,error_)){if(error_.isEmpty())error_="Не удалось защитить список";return {};}
             QByteArray check;
             if(!vault_.open("client",handle,check,error_)||check!=plain){
-                if(error_.isEmpty())error_="Новый список не прошёл проверку";return {};
+                if(error_.isEmpty())error_="Новый список не прошёл проверку";
+                return {};
             }
             return handle;
         },

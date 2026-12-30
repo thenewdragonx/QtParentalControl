@@ -45,4 +45,15 @@ assert {x["os"] for x in docs["desktop"]["jobs"]["desktop"]["strategy"]["matrix"
 for name,count in (("core",15),("desktop",20),("windows",20)):
     script="\n".join(x.get("run","") for job in docs[name]["jobs"].values() for x in job["steps"])
     assert "--no-tests=error" in script and f"scripts/ci_checks.py ctest logs/ctest.xml {count}" in script
+steps=android["jobs"]["android"]["steps"]
+setup=[i for i,x in enumerate(steps) if x.get("uses","")=="android-actions/setup-android@v4.0.4"]
+bootstrap=[i for i,x in enumerate(steps) if "scripts/android_ci_sdk.py" in x.get("run","")]
+assert len(setup)==len(bootstrap)==1 and setup[0]<bootstrap[0]
+assert steps[setup[0]]["with"]["accept-android-sdk-licenses"]=="true"
+windows="\n".join(x.get("run","") for x in docs["windows"]["jobs"]["windows"]["steps"])
+assert windows.count("scripts/check_windows_manifest.py")==2
+assert "build/parent_server.exe $server[0].FullName" in windows
+assert "dist/parent_server.exe" in windows
+quality="\n".join(x.get("run","") for x in docs["quality"]["jobs"]["quality"]["steps"])
+assert "tests/test_ci_platforms.py" in quality
 print("6 workflow YAML files; manual dispatch/reusable jobs, permissions, matrix, logs and test gates: PASS")

@@ -37,8 +37,8 @@ Q_DECLARE_METATYPE(qpc::BusSecret)
 namespace qpc {
 namespace {
 bool validScope(const QString& scope){return scope=="server"||scope=="client";}
-QString refId(){return QUuid::createUuid().toString(QUuid::WithoutBraces);}
-bool validRef(const QByteArray& id){
+[[maybe_unused]] QString refId(){return QUuid::createUuid().toString(QUuid::WithoutBraces);}
+[[maybe_unused]] bool validRef(const QByteArray& id){
     const auto s=QString::fromLatin1(id);const QUuid u(s);
     return id.size()==36&&!u.isNull()&&u.toString(QUuid::WithoutBraces)==s;
 }

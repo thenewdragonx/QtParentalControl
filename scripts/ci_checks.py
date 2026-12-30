@@ -21,11 +21,13 @@ ROLES={"CLIENT":("org.qtparentalcontrol.client","parent_client"),
 def require(condition,message):
     if not condition:raise ValueError(message)
 
-def checked_run(args):
+def checked_run(args, compact=False):
     result=subprocess.run([str(x) for x in args],check=False,
                           stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
                           encoding="utf-8",errors="replace",timeout=120)
-    print(result.stdout,end="" if result.stdout.endswith("\n") else "\n",flush=True)
+    if not compact or result.returncode:
+        output=result.stdout[-8000:] if compact else result.stdout
+        print(output,end="" if output.endswith("\n") else "\n",flush=True)
     require(result.returncode==0,f"Tool exited {result.returncode}: {args[0]}")
     return result.stdout
 
@@ -86,7 +88,14 @@ def native(kind,paths,bundle=None,tool=None):
         if resolved in seen:continue
         seen.add(resolved)
         print(f"Inspecting {path}")
-        verify_imports(kind,checked_run([*cmd,path]))
+        output=checked_run([*cmd,path],compact=True)
+        try:
+            deps=verify_imports(kind,output)
+        except ValueError:
+            print(output[:8000])
+            raise
+        for dep in deps:
+            print(f"  {dep}")
     print("Scope: direct imports of inspected binaries and bundle filenames, not full OS transitive dependency proof")
 
 def version_info():

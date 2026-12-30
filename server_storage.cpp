@@ -78,7 +78,8 @@ bool ServerStorage::save(const QByteArray& key,const Snapshot& snap){
             if(!vault_.seal("server",key,handle,error_)){if(error_.isEmpty())error_="Не удалось защитить ключ";return {};}
             QByteArray verified;
             if(!vault_.open("server",handle,verified,error_)||!equalMac(verified,key)){
-                if(error_.isEmpty())error_="Проверка нового ключа не пройдена";return {};
+                if(error_.isEmpty())error_="Проверка нового ключа не пройдена";
+                return {};
             }
             return handle;
         },
