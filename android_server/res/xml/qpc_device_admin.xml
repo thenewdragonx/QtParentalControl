@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<device-admin xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Only explicit, externally provisioned Device Owner is supported.
+         No wipe, password, camera or force-lock policy is requested. -->
+    <uses-policies/>
+</device-admin>

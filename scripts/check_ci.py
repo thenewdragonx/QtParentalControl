@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""Static checks on workflow structure; not a GitHub Actions execution or actionlint."""
+from pathlib import Path
+import yaml
+
+ROOT=Path(__file__).resolve().parents[1]
+BASE=ROOT/".github/workflows"
+expected={"prerelease","quality","core","windows","desktop","android"}
+docs={p.stem:yaml.load(p.read_text(encoding="utf-8"),Loader=yaml.BaseLoader)
+      for p in BASE.glob("*.yml")}
+assert set(docs)==expected
+for name,workflow in docs.items():
+    assert workflow["permissions"]=={"contents":"read"},name
+    assert set(workflow["on"])==({"workflow_dispatch"} if name=="prerelease" else
+                                 {"workflow_dispatch","workflow_call"}),name
+    for job in workflow["jobs"].values():
+        assert "continue-on-error" not in job
+        for step in job.get("steps",[]):
+            assert "continue-on-error" not in step
+            if step.get("uses","").startswith("actions/checkout@"):
+                assert step["with"]["persist-credentials"]=="false"
+            assert "secrets" not in step.get("run","")
+        if name!="prerelease":
+            uploads=[x for x in job["steps"] if x.get("uses","").startswith("actions/upload-artifact@")]
+            assert any(x.get("if")=="always()" and x["with"]["name"].startswith("logs-") for x in uploads),name
+            if "matrix" in job.get("strategy",{}):
+                assert job["strategy"]["fail-fast"]=="false"
+gate=docs["prerelease"]["jobs"]
+for name in expected-{"prerelease"}:
+    assert gate[name]["uses"]==f"./.github/workflows/{name}.yml"
+assert set(gate["result"]["needs"])==expected-{"prerelease"}
+assert gate["result"]["if"]=="always()"
+for n in ("desktop","windows","android"):
+    assert docs[n]["env"]["QT_VERSION"]=="6.11.2"
+android=docs["android"]
+assert android["env"]["NDK_VERSION"]=="27.2.12479018"
+assert android["env"]["ANDROID_API"]=="36"
+assert android["env"]["ANDROID_BUILD_TOOLS"]=="36.0.0"
+matrix=android["jobs"]["android"]["strategy"]["matrix"]["include"]
+assert {(x["role"],x["artifact"]) for x in matrix}=={("CLIENT","client"),("SERVER","server")}
+assert any(x.get("with",{}).get("java-version")=="21" for x in android["jobs"]["android"]["steps"])
+assert set(docs["core"]["jobs"]["core"]["strategy"]["matrix"]["os"])=={"ubuntu-24.04","windows-2022","macos-15"}
+assert {x["compiler"] for x in docs["windows"]["jobs"]["windows"]["strategy"]["matrix"]["include"]}=={"msvc","mingw"}
+assert {x["os"] for x in docs["desktop"]["jobs"]["desktop"]["strategy"]["matrix"]["include"]}=={"ubuntu-24.04","macos-15"}
+for name,count in (("core",15),("desktop",20),("windows",20)):
+    script="\n".join(x.get("run","") for job in docs[name]["jobs"].values() for x in job["steps"])
+    assert "--no-tests=error" in script and f"scripts/ci_checks.py ctest logs/ctest.xml {count}" in script
+print("6 workflow YAML files; manual dispatch/reusable jobs, permissions, matrix, logs and test gates: PASS")

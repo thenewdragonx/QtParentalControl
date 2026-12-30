@@ -12,11 +12,12 @@ if ($Compiler -eq 'mingw') {
  Invoke-Checked 'objcopy' @('--only-keep-debug',$target,$debug)
  Invoke-Checked 'objcopy' @('--strip-debug',$target)
  Invoke-Checked 'objcopy' @("--add-gnu-debuglink=$debug",$target)
+ Invoke-Checked 'python' @('scripts/check-debuglink.py',$target,$debug)
 } else {
  $pdb = [IO.Path]::ChangeExtension($Exe,'.pdb')
  if (!(Test-Path $pdb)) { throw 'Missing PDB' }
  Copy-Item $pdb $symbols
 }
-Invoke-Checked 'windeployqt' @('--release','--compiler-runtime',$target)
+Invoke-Checked 'windeployqt' @('--release','--compiler-runtime','--skip-plugin-types','tls',$target)
 foreach ($file in @('Qt6Core.dll','Qt6Gui.dll','Qt6Network.dll','Qt6Widgets.dll','platforms/qwindows.dll')) { if (!(Test-Path (Join-Path $dist $file))) { throw "Missing $file" } }
 Get-ChildItem $dist -Recurse -File | Get-FileHash -Algorithm SHA256 | Export-Csv -NoTypeInformation (Join-Path $PWD 'package-hashes.csv')
