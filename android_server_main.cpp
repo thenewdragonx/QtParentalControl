@@ -549,7 +549,7 @@ public:
     Panel(){
         const auto profile=profilePath();
         if(!profile.isEmpty())path_=socketPath(profile);
-        setWindowTitle("Родительский контроль — сервер 0.9.1 Beta");
+        setWindowTitle("Родительский контроль — сервер 0.9.2 Beta");
         auto* layout=new QVBoxLayout(this);
         auto* scroll=new QScrollArea;scroll->setWidgetResizable(true);scroll->setFrameShape(QFrame::NoFrame);
         layout->addWidget(scroll);

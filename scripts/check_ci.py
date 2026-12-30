@@ -50,6 +50,9 @@ setup=[i for i,x in enumerate(steps) if x.get("uses","")=="android-actions/setup
 bootstrap=[i for i,x in enumerate(steps) if "scripts/android_ci_sdk.py" in x.get("run","")]
 assert len(setup)==len(bootstrap)==1 and setup[0]<bootstrap[0]
 assert steps[setup[0]]["with"]["accept-android-sdk-licenses"]=="true"
+qtinstall=[i for i,x in enumerate(steps) if "scripts/android_ci_qt.py" in x.get("run","")]
+assert len(qtinstall)==1 and qtinstall[0]>bootstrap[0]
+assert "list-qt linux android" not in "\n".join(x.get("run","") for x in steps)
 windows="\n".join(x.get("run","") for x in docs["windows"]["jobs"]["windows"]["steps"])
 assert windows.count("scripts/check_windows_manifest.py")==2
 assert "build/parent_server.exe $server[0].FullName" in windows
