@@ -63,15 +63,15 @@ class Checks(unittest.TestCase):
                 with self.assertRaises(ValueError):m.native("pe-gnu",[binary],bundle=p)
                 self.assertEqual(run.call_count,2)
     def badging(self,role):
-        p=m.ROLES[role][0];extra="uses-permission: name='android.permission.FOREGROUND_SERVICE'\n" if role=="SERVER" else ""
-        return f"package: name='{p}' versionCode='900' versionName='0.9.0'\nsdkVersion:'28'\ntargetSdkVersion:'36'\nuses-permission: name='android.permission.INTERNET'\nuses-permission: name='android.permission.ACCESS_LOCAL_NETWORK'\n{extra}native-code: 'arm64-v8a'\n"
+        p=m.ROLES[role][0];version,code=m.version_info();extra="uses-permission: name='android.permission.FOREGROUND_SERVICE'\n" if role=="SERVER" else ""
+        return f"package: name='{p}' versionCode='{code}' versionName='{version}'\nsdkVersion:'28'\ntargetSdkVersion:'36'\nuses-permission: name='android.permission.INTERNET'\nuses-permission: name='android.permission.ACCESS_LOCAL_NETWORK'\n{extra}native-code: 'arm64-v8a'\n"
     def test_badging_roles(self):
         with self.quiet():
             for role in m.ROLES:m.verify_badging(self.badging(role),role)
     def test_badging_wrong_role(self):
         with self.assertRaises(ValueError):m.verify_badging(self.badging("CLIENT"),"SERVER")
     def test_badging_version_abi_sdk_permission(self):
-        for source,replacement in (("versionCode='900'","versionCode='802'"),("arm64-v8a","x86_64"),
+        for source,replacement in ((f"versionCode='{m.version_info()[1]}'","versionCode='802'"),("arm64-v8a","x86_64"),
                                    ("targetSdkVersion:'36'","targetSdkVersion:'35'"),("ACCESS_LOCAL_NETWORK","OTHER")):
             with self.assertRaises(ValueError):m.verify_badging(self.badging("CLIENT").replace(source,replacement),"CLIENT")
     def members(self,role):
