@@ -1,0 +1,114 @@
+name: Linux and macOS Qt 6.11
+'on':
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+env:
+  QT_VERSION: '6.11.2'
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            host: linux
+            arch: linux_gcc_64
+            kit: gcc_64
+          - os: macos-15
+            host: mac
+            arch: clang_64
+            kit: macos
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: mkdir -p logs
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - if: runner.os == 'Linux'
+        name: Qt runtime/build packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update 2>&1 | tee logs/apt-update.txt
+          sudo apt-get install -y libgl1-mesa-dev libxkbcommon-dev libxcb-cursor0 2>&1 | tee logs/apt-install.txt
+      - name: Install exact Qt SDK
+        shell: bash
+        env:
+          AQT_HOST: ${{ matrix.host }}
+          AQT_ARCH: ${{ matrix.arch }}
+          QT_KIT: ${{ matrix.kit }}
+        run: |
+          set -euo pipefail
+          python -m pip install -r scripts/ci-requirements-qt.txt 2>&1 | tee logs/aqt.txt
+          python -m aqt list-qt "$AQT_HOST" desktop --arch "$QT_VERSION" 2>&1 | tee logs/qt-arch.txt
+          python -m aqt install-qt "$AQT_HOST" desktop "$QT_VERSION" "$AQT_ARCH" --outputdir "$RUNNER_TEMP/qpc-qt" 2>&1 | tee logs/sdk.txt
+          qt="$RUNNER_TEMP/qpc-qt/$QT_VERSION/$QT_KIT"
+          test "$("$qt/bin/qmake" -query QT_VERSION)" = "$QT_VERSION"
+          echo "QT_ROOT_DIR=$qt" >> "$GITHUB_ENV"
+          echo "$qt/bin" >> "$GITHUB_PATH"
+      - name: CMake and CTest
+        shell: bash
+        run: |
+          set -euo pipefail
+          qmake -query | tee logs/qt.txt
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DQt6_DIR="$QT_ROOT_DIR/lib/cmake/Qt6" -DBUILD_TESTING=ON -DQPC_BUILD_DESKTOP_CLIENT=ON 2>&1 | tee logs/configure.txt
+          cmake --build build --parallel 2 2>&1 | tee logs/build.txt
+          ctest --test-dir build -C Release --output-on-failure --no-tests=error --output-junit "$PWD/logs/ctest.xml" 2>&1 | tee logs/test.txt
+          python scripts/ci_checks.py ctest logs/ctest.xml 20
+      - name: qmake independent shadow builds
+        shell: bash
+        run: |
+          set -euo pipefail
+          source="$PWD/QtParentalControl.pro"
+          logs="$PWD/logs"
+          for role in server client; do
+            mkdir -p "shadow $role"
+            (
+              cd "shadow $role"
+              if [[ "$role" == client ]]; then
+                qmake "$source" 'CONFIG+=release' 'CONFIG-=debug' 'CONFIG+=qpc_client' 2>&1 | tee "$logs/qmake-$role.txt"
+              else
+                qmake "$source" 'CONFIG+=release' 'CONFIG-=debug' 2>&1 | tee "$logs/qmake-$role.txt"
+              fi
+              make -j2 2>&1 | tee "$logs/make-$role.txt"
+            )
+          done
+      - name: Direct dependency checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            python scripts/ci_checks.py native --kind elf build/parent_server build/parent_client 2>&1 | tee logs/imports.txt
+            ldd build/parent_server | tee logs/ldd-server.txt
+            ldd build/parent_client | tee logs/ldd-client.txt
+            if grep -q "not found" logs/ldd-server.txt logs/ldd-client.txt; then exit 1; fi
+          else
+            python scripts/ci_checks.py native --kind macho build/parent_server.app/Contents/MacOS/parent_server build/parent_client.app/Contents/MacOS/parent_client 2>&1 | tee logs/imports.txt
+          fi
+      - name: Preserve executable modes and macOS bundle layout
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            tar -czf dist/QtParentalControl-0.9.0-Beta-linux-unbundled.tar.gz -C build parent_server parent_client
+          else
+            tar -czf dist/QtParentalControl-0.9.0-Beta-macos-unbundled.tar.gz -C build parent_server.app parent_client.app
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs-desktop-${{ matrix.os }}
+          path: logs/
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        with:
+          name: beta-unbundled-${{ matrix.os }}
+          path: dist/*.tar.gz
+          if-no-files-found: error

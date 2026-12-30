@@ -1,0 +1,92 @@
+name: Android Qt 6.11 - client and server
+'on':
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+env:
+  QT_VERSION: '6.11.2'
+  NDK_VERSION: '27.2.12479018'
+  ANDROID_API: '36'
+  ANDROID_BUILD_TOOLS: '36.0.0'
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - role: CLIENT
+            artifact: client
+          - role: SERVER
+            artifact: server
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: mkdir -p logs
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install Android tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          java -version 2>&1 | tee logs/java.txt
+          sdkmanager "platforms;android-$ANDROID_API" "build-tools;$ANDROID_BUILD_TOOLS" "ndk;$NDK_VERSION" 2>&1 | tee logs/android-sdk.txt
+      - name: Install matching host and Android Qt
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install -r scripts/ci-requirements-qt.txt 2>&1 | tee logs/aqt.txt
+          python -m aqt list-qt linux android --arch "$QT_VERSION" 2>&1 | tee logs/qt-arch.txt
+          python -m aqt install-qt linux desktop "$QT_VERSION" linux_gcc_64 --outputdir "$RUNNER_TEMP/qpc-qt" 2>&1 | tee logs/qt-host.txt
+          python -m aqt install-qt linux android "$QT_VERSION" android_arm64_v8a --outputdir "$RUNNER_TEMP/qpc-qt" 2>&1 | tee logs/qt-android.txt
+          host="$RUNNER_TEMP/qpc-qt/$QT_VERSION/gcc_64"
+          target="$RUNNER_TEMP/qpc-qt/$QT_VERSION/android_arm64_v8a"
+          test "$("$host/bin/qmake" -query QT_VERSION)" = "$QT_VERSION"
+          test -f "$target/lib/cmake/Qt6/qt.toolchain.cmake"
+          echo "QT_HOST_PATH=$host" >> "$GITHUB_ENV"
+          echo "QT_ROOT_DIR=$target" >> "$GITHUB_ENV"
+      - name: Build debug APK (no production signing key)
+        shell: bash
+        env:
+          QPC_ROLE: ${{ matrix.role }}
+        run: |
+          set -euo pipefail
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/$NDK_VERSION"
+          cmake -S . -B build-android -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=OFF -DQPC_ANDROID_ROLE="$QPC_ROLE" -DQT_ANDROID_BUILD_ALL_ABIS=OFF -DQT_HOST_PATH="$QT_HOST_PATH" -DCMAKE_TOOLCHAIN_FILE="$QT_ROOT_DIR/lib/cmake/Qt6/qt.toolchain.cmake" -DANDROID_SDK_ROOT="$ANDROID_SDK_ROOT" -DANDROID_NDK_ROOT="$ANDROID_NDK_ROOT" -DQT_ANDROID_TARGET_SDK_VERSION="$ANDROID_API" -DQT_ANDROID_COMPILE_SDK_VERSION="$ANDROID_API" 2>&1 | tee logs/configure.txt
+          cmake --build build-android --target apk --parallel 2 2>&1 | tee logs/build.txt
+      - name: Verify and stage exactly one test APK
+        shell: bash
+        env:
+          QPC_ROLE: ${{ matrix.role }}
+          ARTIFACT_ROLE: ${{ matrix.artifact }}
+        run: |
+          set -euo pipefail
+          mapfile -t apks < <(find build-android -type f -path '*/outputs/apk/debug/*.apk')
+          printf '%s\n' "${apks[@]}" | tee logs/apk-paths.txt
+          test "${#apks[@]}" -eq 1
+          tools="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS"
+          readelf="$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          python scripts/ci_checks.py apk --role "$QPC_ROLE" --aapt "$tools/aapt" --apksigner "$tools/apksigner" --readelf "$readelf" "${apks[0]}" 2>&1 | tee logs/apk-check.txt
+          mkdir -p dist
+          cp "${apks[0]}" "dist/QtParentalControl-0.9.0-Beta-$ARTIFACT_ROLE-arm64-debug.apk"
+          sha256sum dist/*.apk | tee dist/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs-android-${{ matrix.artifact }}
+          path: logs/
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        with:
+          name: beta-android-${{ matrix.artifact }}-arm64-debug
+          path: dist/
+          if-no-files-found: error

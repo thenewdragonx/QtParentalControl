@@ -1,8 +1,15 @@
-name: Windows Qt 6.11
-on: [push, pull_request, workflow_dispatch]
+name: Windows Qt 6.11 - MSVC and MinGW
+'on':
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+env:
+  QT_VERSION: '6.11.2'
 jobs:
   windows:
     runs-on: windows-2022
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -12,13 +19,20 @@ jobs:
           - compiler: msvc
             arch: win64_msvc2022_64
     steps:
-      - uses: actions/checkout@v4
-      - uses: jurplel/install-qt-action@v4
+      - uses: actions/checkout@v6
         with:
-          version: '6.11.0'
-          arch: ${{ matrix.arch }}
-          cache: true
-          tools: ${{ matrix.compiler == 'mingw' && 'tools_mingw1310' || '' }}
+          persist-credentials: false
+      - name: Prepare logs
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force logs | Out-Null
+          "SDK installation started" | Set-Content logs/sdk.txt
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install exact Qt SDK
+        shell: pwsh
+        run: ./scripts/install-qt.ps1 -Arch '${{ matrix.arch }}' -Compiler '${{ matrix.compiler }}' -QtVersion $env:QT_VERSION
       - if: matrix.compiler == 'msvc'
         uses: ilammy/msvc-dev-cmd@v1
         with:
@@ -26,47 +40,75 @@ jobs:
       - if: matrix.compiler == 'mingw'
         shell: pwsh
         run: |
-          $tools = Join-Path $env:QT_ROOT_DIR '../../Tools'
-          $gcc = Get-ChildItem $tools -Recurse -Filter g++.exe | Select-Object -First 1
-          if (!$gcc) { throw 'Qt MinGW compiler not found' }
-          $gcc.Directory.FullName >> $env:GITHUB_PATH
-      - shell: pwsh
+          $ErrorActionPreference = 'Stop'
+          $tools = Join-Path $env:RUNNER_TEMP 'qpc-qt/Tools'
+          $gcc = @(Get-ChildItem $tools -Recurse -Filter g++.exe)
+          if ($gcc.Count -ne 1) { throw 'Expected exactly one Qt MinGW compiler' }
+          $version = & $gcc[0].FullName -dumpfullversion
+          if ($LASTEXITCODE -or $version -ne '13.1.0') { throw "Expected MinGW 13.1.0, got $version" }
+          $gcc[0].Directory.FullName >> $env:GITHUB_PATH
+      - name: CMake and CTest
+        shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          New-Item -ItemType Directory -Force logs | Out-Null
           $env:CC = if ('${{ matrix.compiler }}' -eq 'mingw') {'gcc'} else {'cl'}
           $env:CXX = if ('${{ matrix.compiler }}' -eq 'mingw') {'g++'} else {'cl'}
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release 2>&1 | Tee-Object logs/configure.txt
+          qmake -query 2>&1 | Tee-Object logs/qt.txt
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cmake --build build 2>&1 | Tee-Object logs/build.txt
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DQt6_DIR=$env:QT_ROOT_DIR/lib/cmake/Qt6" -DBUILD_TESTING=ON -DQPC_BUILD_DESKTOP_CLIENT=ON 2>&1 | Tee-Object logs/configure.txt
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          ctest --test-dir build --output-on-failure 2>&1 | Tee-Object logs/test.txt
+          cmake --build build --parallel 2 2>&1 | Tee-Object logs/build.txt
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-      - shell: pwsh
+          ctest --test-dir build -C Release --output-on-failure --no-tests=error --output-junit "$PWD/logs/ctest.xml" 2>&1 | Tee-Object logs/test.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python scripts/ci_checks.py ctest logs/ctest.xml 20
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: qmake independent shadow builds
+        shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           $source = Join-Path $PWD 'QtParentalControl.pro'
-          New-Item -ItemType Directory -Force 'shadow build' | Out-Null
-          Push-Location 'shadow build'
-          qmake $source 'CONFIG+=release' 'CONFIG-=debug'
+          $logs = Join-Path $PWD 'logs'
+          foreach ($role in @('server','client')) {
+            New-Item -ItemType Directory -Force "shadow $role" | Out-Null
+            Push-Location "shadow $role"
+            try {
+              $opts = @('CONFIG+=release','CONFIG-=debug')
+              if ($role -eq 'client') { $opts += 'CONFIG+=qpc_client' }
+              qmake $source @opts 2>&1 | Tee-Object (Join-Path $logs "qmake-$role.txt")
+              if ($LASTEXITCODE) { throw "qmake failed: $LASTEXITCODE" }
+              if ('${{ matrix.compiler }}' -eq 'mingw') { mingw32-make -j2 2>&1 | Tee-Object (Join-Path $logs "make-$role.txt") }
+              else { nmake 2>&1 | Tee-Object (Join-Path $logs "make-$role.txt") }
+              if ($LASTEXITCODE) { throw "make failed: $LASTEXITCODE" }
+            } finally {
+              Pop-Location
+            }
+          }
+      - name: Package Windows server and audit direct imports
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./scripts/package-windows.ps1 -Exe build/parent_server.exe -Compiler '${{ matrix.compiler }}' 2>&1 | Tee-Object logs/package.txt
+          python scripts/check-pe.py dist/parent_server.exe '${{ matrix.compiler }}' 2>&1 | Tee-Object logs/pe.txt
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          if ('${{ matrix.compiler }}' -eq 'mingw') { mingw32-make -j2 } else { nmake }
+          $kind = if ('${{ matrix.compiler }}' -eq 'mingw') {'pe-gnu'} else {'pe-msvc'}
+          python scripts/ci_checks.py native --kind $kind --bundle dist dist/parent_server.exe build/parent_client.exe 2>&1 | Tee-Object logs/imports.txt
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          Pop-Location
-      - shell: pwsh
-        run: ./scripts/package-windows.ps1 -Exe build/parent_server.exe -Compiler '${{ matrix.compiler }}'
-      - run: python scripts/check-pe.py dist/parent_server.exe ${{ matrix.compiler }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: logs-${{ matrix.compiler }}
+          name: logs-windows-${{ matrix.compiler }}
           path: logs/
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         with:
-          name: QtParentalControl-${{ matrix.compiler }}
+          name: beta-windows-${{ matrix.compiler }}
           path: |
             dist/
             package-hashes.csv
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: symbols-${{ matrix.compiler }}
+          name: symbols-windows-${{ matrix.compiler }}
           path: symbols/
+          if-no-files-found: error

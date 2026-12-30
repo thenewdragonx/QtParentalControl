@@ -1,0 +1,37 @@
+name: QtParentalControl 0.9.0 Beta - all checks
+'on':
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  quality:
+    uses: ./.github/workflows/quality.yml
+  core:
+    uses: ./.github/workflows/core.yml
+  windows:
+    uses: ./.github/workflows/windows.yml
+  desktop:
+    uses: ./.github/workflows/desktop.yml
+  android:
+    uses: ./.github/workflows/android.yml
+  result:
+    name: Prerelease gate
+    runs-on: ubuntu-24.04
+    needs: [quality, core, windows, desktop, android]
+    if: always()
+    steps:
+      - name: Summarize independent workflows
+        env:
+          QUALITY: ${{ needs.quality.result }}
+          CORE: ${{ needs.core.result }}
+          WINDOWS: ${{ needs.windows.result }}
+          DESKTOP: ${{ needs.desktop.result }}
+          ANDROID: ${{ needs.android.result }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '## Candidate build gate\n\n| Suite | Result |\n|---|---|\n| Quality | %s |\n| Core | %s |\n| Windows | %s |\n| Linux/macOS | %s |\n| Android | %s |\n' "$QUALITY" "$CORE" "$WINDOWS" "$DESKTOP" "$ANDROID" >> "$GITHUB_STEP_SUMMARY"
+          for result in "$QUALITY" "$CORE" "$WINDOWS" "$DESKTOP" "$ANDROID"; do
+            test "$result" = success
+          done
+          echo 'Build/test checks passed. Physical-device and deployment tests are still required.' >> "$GITHUB_STEP_SUMMARY"

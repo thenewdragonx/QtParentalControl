@@ -1,13 +1,37 @@
 name: Core tests
-on: [push, pull_request]
+'on':
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
 jobs:
   core:
     strategy:
+      fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-24.04, windows-2022, macos-15]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - run: cmake -S . -B build -DCORE_ONLY=ON
-      - run: cmake --build build --config Release
-      - run: ctest --test-dir build -C Release --output-on-failure
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Configure, compile and run the portable suite
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p logs
+          cmake --version | tee logs/tools.txt
+          cmake -S . -B build-core -DCORE_ONLY=ON -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release 2>&1 | tee logs/configure.txt
+          cmake --build build-core --config Release --parallel 2 2>&1 | tee logs/build.txt
+          ctest --test-dir build-core -C Release --output-on-failure --no-tests=error --output-junit "$PWD/logs/ctest.xml" 2>&1 | tee logs/test.txt
+          python scripts/ci_checks.py ctest logs/ctest.xml 15
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs-core-${{ matrix.os }}
+          path: logs/
+          if-no-files-found: warn
