@@ -2,6 +2,10 @@ name: Android Qt 6.11 - client and server
 'on':
   workflow_dispatch:
   workflow_call:
+    secrets:
+      QPC_BETA_DEBUG_KEYSTORE_B64:
+        description: Optional dedicated debug keystore for test APK upgrades
+        required: false
 permissions:
   contents: read
 env:
@@ -52,6 +56,13 @@ jobs:
           set -euo pipefail
           python -m pip install -r scripts/ci-requirements-qt.txt 2>&1 | tee logs/aqt.txt
           python scripts/android_ci_qt.py --version "$QT_VERSION" --output "$RUNNER_TEMP/qpc-qt" --logs logs 2>&1 | tee logs/qt-install.txt
+      - name: Configure optional persistent debug signing key
+        shell: bash
+        env:
+          QPC_BETA_DEBUG_KEYSTORE_B64: ${{ secrets.QPC_BETA_DEBUG_KEYSTORE_B64 }}
+        run: |
+          set -euo pipefail
+          python scripts/android_ci_signing.py 2>&1 | tee logs/signing.txt
       - name: Build debug APK (no production signing key)
         shell: bash
         env:
@@ -74,10 +85,12 @@ jobs:
           test "${#apks[@]}" -eq 1
           tools="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS"
           readelf="$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
-          python scripts/ci_checks.py apk --role "$QPC_ROLE" --aapt "$tools/aapt" --apksigner "$tools/apksigner" --readelf "$readelf" "${apks[0]}" 2>&1 | tee logs/apk-check.txt
+          signer_args=()
+          if [[ -n "${QPC_EXPECTED_SIGNER:-}" ]]; then signer_args+=(--expected-signer "$QPC_EXPECTED_SIGNER"); fi
+          python scripts/ci_checks.py apk "${signer_args[@]}" --role "$QPC_ROLE" --aapt "$tools/aapt" --apksigner "$tools/apksigner" --readelf "$readelf" "${apks[0]}" 2>&1 | tee logs/apk-check.txt
           mkdir -p dist
-          cp "${apks[0]}" "dist/QtParentalControl-0.9.2-Beta-$ARTIFACT_ROLE-arm64-debug.apk"
-          sha256sum dist/*.apk | tee dist/SHA256SUMS.txt
+          cp "${apks[0]}" "dist/QtParentalControl-0.9.3-Beta-$ARTIFACT_ROLE-arm64-debug.apk"
+          (cd dist && sha256sum ./*.apk) | tee dist/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:

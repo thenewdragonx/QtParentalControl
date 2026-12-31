@@ -31,6 +31,7 @@ jobs:
           python -B tests/test_local_build.py -v 2>&1 | tee logs/local-build.txt
           python -B tests/test_ci_checks.py -v 2>&1 | tee logs/ci-checks.txt
           python -B tests/test_ci_platforms.py -v 2>&1 | tee logs/ci-platforms.txt
+          python -B tests/test_android_ci_signing.py -v 2>&1 | tee logs/ci-signing.txt
           python scripts/test_android_policy_mock.py 2>&1 | tee logs/java.txt
       - name: GitHub workflow lint
         if: ${{ !cancelled() }}
