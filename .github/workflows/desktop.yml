@@ -97,9 +97,9 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           if [[ "$RUNNER_OS" == Linux ]]; then
-            tar -czf dist/QtParentalControl-0.9.3-Beta-linux-unbundled.tar.gz -C build parent_server parent_client
+            tar -czf dist/QtParentalControl-0.9.4-Beta-linux-unbundled.tar.gz -C build parent_server parent_client
           else
-            tar -czf dist/QtParentalControl-0.9.3-Beta-macos-unbundled.tar.gz -C build parent_server.app parent_client.app
+            tar -czf dist/QtParentalControl-0.9.4-Beta-macos-unbundled.tar.gz -C build parent_server.app parent_client.app
           fi
       - uses: actions/upload-artifact@v4
         if: always()

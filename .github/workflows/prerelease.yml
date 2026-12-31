@@ -1,4 +1,4 @@
-name: QtParentalControl 0.9.3 Beta - all checks
+name: QtParentalControl 0.9.4 Beta - all checks
 'on':
   workflow_dispatch:
 permissions:

@@ -72,7 +72,7 @@ jobs:
           test -d "$ANDROID_SDK_ROOT"
           test -d "$ANDROID_NDK_ROOT"
           cmake -S . -B build-android -G Ninja -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=OFF -DQPC_ANDROID_ROLE="$QPC_ROLE" -DQPC_EXACT_QT_VERSION="$QT_VERSION" -DQT_ANDROID_ABIS=arm64-v8a -DQT_ANDROID_BUILD_ALL_ABIS=OFF -DQT_HOST_PATH="$QT_HOST_PATH" -DCMAKE_TOOLCHAIN_FILE="$QT_ROOT_DIR/lib/cmake/Qt6/qt.toolchain.cmake" -DANDROID_SDK_ROOT="$ANDROID_SDK_ROOT" -DANDROID_NDK_ROOT="$ANDROID_NDK_ROOT" -DQT_ANDROID_TARGET_SDK_VERSION="$ANDROID_API" -DQT_ANDROID_COMPILE_SDK_VERSION="$ANDROID_API" 2>&1 | tee logs/configure.txt
-          cmake --build build-android --target apk --parallel 2 2>&1 | tee logs/build.txt
+          python scripts/android_ci_build.py --build-dir build-android --logs logs 2>&1 | tee logs/build.txt
       - name: Verify and stage exactly one test APK
         shell: bash
         env:
@@ -89,7 +89,7 @@ jobs:
           if [[ -n "${QPC_EXPECTED_SIGNER:-}" ]]; then signer_args+=(--expected-signer "$QPC_EXPECTED_SIGNER"); fi
           python scripts/ci_checks.py apk "${signer_args[@]}" --role "$QPC_ROLE" --aapt "$tools/aapt" --apksigner "$tools/apksigner" --readelf "$readelf" "${apks[0]}" 2>&1 | tee logs/apk-check.txt
           mkdir -p dist
-          cp "${apks[0]}" "dist/QtParentalControl-0.9.3-Beta-$ARTIFACT_ROLE-arm64-debug.apk"
+          cp "${apks[0]}" "dist/QtParentalControl-0.9.4-Beta-$ARTIFACT_ROLE-arm64-debug.apk"
           (cd dist && sha256sum ./*.apk) | tee dist/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         if: always()
