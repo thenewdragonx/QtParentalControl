@@ -2,6 +2,7 @@ import contextlib
 import importlib.util
 import io
 import subprocess
+import struct
 from pathlib import Path
 import tempfile
 import unittest
@@ -77,10 +78,19 @@ class Checks(unittest.TestCase):
     def members(self,role):
         target=m.ROLES[role][1]
         return ["AndroidManifest.xml","classes.dex",f"lib/arm64-v8a/lib{target}_arm64-v8a.so",
-                *[f"lib/arm64-v8a/libQt6{x}_arm64-v8a.so" for x in ("Core","Network","Widgets")]]
-    def write_zip(self,path,members):
+                *[f"lib/arm64-v8a/libQt6{x}_arm64-v8a.so" for x in ("Core","Gui","Network","Widgets")],
+                "lib/arm64-v8a/libc++_shared.so","lib/arm64-v8a/libplugins_platforms_qtforandroid_arm64-v8a.so"]
+    def elf(self,machine=183,kind=3):
+        data=bytearray(64)
+        data[:7]=b"\x7fELF\x02\x01\x01"
+        struct.pack_into("<HHI",data,16,kind,machine,1)
+        return bytes(data)
+    def write_zip(self,path,members,overrides=None):
         with ZipFile(path,"w") as z:
-            for name in members:z.writestr(name,b"fixture")
+            for name in members:
+                z.writestr(name,(overrides or {}).get(name,self.elf() if name.endswith(".so") else b"fixture"))
+    def signer(self,sha="a"*64):
+        return "Signer #1 certificate SHA-256 digest: "+sha+"\n"
     def test_apk_roles_members(self):
         with tempfile.TemporaryDirectory() as d:
             for role in m.ROLES:
@@ -98,12 +108,65 @@ class Checks(unittest.TestCase):
     def test_apk_happy_path_with_mock_tools(self):
         with tempfile.TemporaryDirectory() as d,self.quiet():
             p=Path(d)/"fixture.apk";self.write_zip(p,self.members("SERVER"))
-            with patch.object(m,"checked_run",side_effect=[self.badging("SERVER"),"verified"]+["(NEEDED) Shared library: [libc.so]"]*4) as run:
+            with patch.object(m,"checked_run",side_effect=[self.badging("SERVER"),self.signer()]+["(NEEDED) Shared library: [libc.so]"]*7) as run:
                 m.apk(p,"SERVER","aapt","apksigner","readelf")
-                self.assertEqual(run.call_count,6)
+                self.assertEqual(run.call_count,9)
     def test_apk_indirect_plugin_import_rejected(self):
         with tempfile.TemporaryDirectory() as d,self.quiet():
             p=Path(d)/"fixture.apk";self.write_zip(p,self.members("CLIENT"))
-            with patch.object(m,"checked_run",side_effect=[self.badging("CLIENT"),"verified","(NEEDED) Shared library: [libc.so]","(NEEDED) Shared library: [libcrypto.so]"]):
+            with patch.object(m,"checked_run",side_effect=[self.badging("CLIENT"),self.signer(),"(NEEDED) Shared library: [libc.so]","(NEEDED) Shared library: [libcrypto.so]"]):
                 with self.assertRaises(ValueError):m.apk(p,"CLIENT","aapt","apksigner","readelf")
+    def test_tls_plugin_names(self):
+        for name in ("lib/arm64-v8a/libplugins_tls_qopensslbackend_arm64-v8a.so",
+                     "plugins/tls/qschannelbackend.dll","libqsecuretransportbackend.dylib",
+                     "libplugins_TLS_qcertonlybackend_arm64-v8a.so","TLS/unknown.dll"):
+            self.assertTrue(m.forbidden_ssl(name),name)
+        for name in ("lib/arm64-v8a/libplugins_platforms_qtforandroid_arm64-v8a.so",
+                     "lib/arm64-v8a/libQt6Network_arm64-v8a.so","libc++_shared.so","crypto-notes.txt"):
+            self.assertFalse(m.forbidden_ssl(name),name)
+    def test_apk_tls_backend_rejected_for_both_roles(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"fixture.apk"
+            for role in m.ROLES:
+                for extra in ("lib/arm64-v8a/libplugins_tls_qopensslbackend_arm64-v8a.so",
+                              "lib/arm64-v8a/libplugins_tls_qcertonlybackend_arm64-v8a.so",
+                              "assets/plugins/tls/libqopensslbackend.so",
+                              "assets/libcrypto.so.3"):
+                    self.write_zip(p,self.members(role)+[extra])
+                    with ZipFile(p) as z,self.assertRaisesRegex(ValueError,"OpenSSL/TLS plugin"):
+                        m.verify_apk_members(z,role)
+    def test_apk_missing_essential_runtime(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"fixture.apk"
+            for prefix in ("libQt6Gui","libc++_shared","libplugins_platforms_"):
+                self.write_zip(p,[n for n in self.members("CLIENT") if not Path(n).name.startswith(prefix)])
+                with ZipFile(p) as z,self.assertRaisesRegex(ValueError,"APK missing"):
+                    m.verify_apk_members(z,"CLIENT")
+    def test_apk_rejects_mislabeled_native_elf(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"fixture.apk";member=self.members("SERVER")[2]
+            for bad in (b"not an elf",self.elf(machine=62),self.elf(kind=2)):
+                self.write_zip(p,self.members("SERVER"),{member:bad})
+                with ZipFile(p) as z,self.assertRaisesRegex(ValueError,"ELF"):
+                    m.verify_apk_members(z,"SERVER")
+    def test_apk_rejects_native_outside_lib(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/"fixture.apk"
+            self.write_zip(p,self.members("CLIENT")+["assets/extra.so"])
+            with ZipFile(p) as z,self.assertRaisesRegex(ValueError,"native member path"):
+                m.verify_apk_members(z,"CLIENT")
+    def test_bundle_rejects_tls_plugin(self):
+        with tempfile.TemporaryDirectory() as d,self.quiet():
+            p=Path(d);binary=p/"app.exe";binary.touch()
+            (p/"tls").mkdir();(p/"tls/qopensslbackend.dll").touch()
+            with self.assertRaisesRegex(ValueError,"TLS plugins"):m.native("pe-gnu",[binary],bundle=p)
+    def test_apk_signer_matches_and_not_pinned(self):
+        with self.quiet():
+            self.assertEqual(m.verify_signer(self.signer("A"*64),"a"*64),"a"*64)
+            self.assertEqual(m.verify_signer(self.signer()),"a"*64)
+    def test_apk_signer_rejects_wrong_missing_multiple(self):
+        with self.quiet():
+            for out,expected in ((self.signer(),"b"*64),(self.signer(),"bad"),
+                                 ("verified","a"*64),(self.signer()+self.signer().replace("#1","#2"),None)):
+                with self.assertRaises(ValueError):m.verify_signer(out,expected)
 if __name__=="__main__":unittest.main()
