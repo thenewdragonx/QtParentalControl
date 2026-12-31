@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(QtParentalControl VERSION 0.9.3 LANGUAGES CXX)
+project(QtParentalControl VERSION 0.9.4 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -116,13 +116,13 @@ if(NOT CORE_ONLY)
    qt_add_executable(parent_server_android android_server_main.cpp server_storage.cpp)
    set_target_properties(parent_server_android PROPERTIES
      QT_ANDROID_PACKAGE_NAME org.qtparentalcontrol.server
-     QT_ANDROID_VERSION_NAME ${PROJECT_VERSION} QT_ANDROID_VERSION_CODE 903
+     QT_ANDROID_VERSION_NAME ${PROJECT_VERSION} QT_ANDROID_VERSION_CODE 904
      QT_ANDROID_MIN_SDK_VERSION 28
      QT_ANDROID_PACKAGE_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/android_server")
    target_link_libraries(parent_server_android PRIVATE Qt6::Widgets qpc_network)
   elseif(QPC_ANDROID_ROLE STREQUAL "CLIENT")
    qt_add_executable(parent_client client.cpp)
-   set_target_properties(parent_client PROPERTIES QT_ANDROID_PACKAGE_NAME org.qtparentalcontrol.client QT_ANDROID_VERSION_NAME ${PROJECT_VERSION} QT_ANDROID_VERSION_CODE 903 QT_ANDROID_MIN_SDK_VERSION 28 QT_ANDROID_PACKAGE_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/android")
+   set_target_properties(parent_client PROPERTIES QT_ANDROID_PACKAGE_NAME org.qtparentalcontrol.client QT_ANDROID_VERSION_NAME ${PROJECT_VERSION} QT_ANDROID_VERSION_CODE 904 QT_ANDROID_MIN_SDK_VERSION 28 QT_ANDROID_PACKAGE_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/android")
    target_link_libraries(parent_client PRIVATE Qt6::Widgets qpc_network)
   else()
    message(FATAL_ERROR "QPC_ANDROID_ROLE must be CLIENT or SERVER")

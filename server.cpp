@@ -54,7 +54,7 @@ int main(int argc,char**argv){
         default:break;
     }
     QWidget window;
-    window.setWindowTitle("QtParentalControl 0.9.3 Beta — сервер");
+    window.setWindowTitle("QtParentalControl 0.9.4 Beta — сервер");
     auto layout=new QVBoxLayout(&window);
     auto status=new QLabel;
     auto secret=new QLineEdit(QString::fromLatin1(key));

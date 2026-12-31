@@ -1,8 +1,15 @@
-# QtParentalControl 0.9.3 Beta
+# QtParentalControl 0.9.4 Beta
 
-Экспериментальная версия родительского контроля. C++20, Qt 6.11, Windows/Linux/macOS (сервер) и Android (клиент и отдельный сервер напоминаний). CMake и qmake для desktop. Третий CI версии 0.9.2: 90/90 CTest, готовые MinGW/MSVC, Linux и оба Android APK; Quality успешен. Новые macOS-логи не получены. Версия 0.9.3 требует собственного CI.
+Экспериментальный родительский контроль. C++20/Qt 6.11, Windows/Linux/macOS сервер и Android клиент/сервер напоминаний. CMake и qmake для desktop. Четвёртый CI 0.9.3: 125/125 CTest, оба Windows, Linux/macOS, Quality и Android-клиент успешны; Android-сервер скомпилирован, но Gradle не получил зависимости Maven Central (HTTP 429). Общий gate не пройден.
 
-## Новое в 0.9.3 Beta
+## Новое в 0.9.4 Beta
+- Ограниченное повторение сборки Android APK только при наблюдавшейся ошибке Maven Central HTTP 429 в конфигурации Gradle classpath. До трёх попыток с паузами 60 и 120 секунд; C++ build и Gradle cache того же runner не удаляются.
+- Ошибки компиляции, подписи, других HTTP-статусов и проверки APK не игнорируются. Отдельные логи каждой попытки и общий build.txt; обязательные проверки сохранены.
+- Проверены 18 фактических ZIP 0.9.3, все 104 хеша Windows, пары EXE/отладочных символов, Linux ELF, macOS Mach-O arm64 и Android-клиент: 15 AArch64 .so, никаких libssl/libcrypto или Qt TLS plugins в APK.
+- 11 новых Python-регрессий (88 всего). Версия APK 904, функции управления, разрешения, протокол QPC5 и форматы хранения без изменений.
+- [Отчёт](TEST_REPORT_0.9.4.md), [GitHub Actions](docs/CI_BETA.md), [физические испытания](docs/DEVICE_TESTS.md).
+
+## Сохранённая функциональность 0.9.3 Beta
 - Android CMake: `qt_import_plugins(... EXCLUDE_BY_TYPE tls)` для CLIENT и SERVER. Qt самостоятельно развёртывает остальные плагины; подписанные APK не редактируются.
 - CI отклоняет libssl/libcrypto и TLS-плагины, в том числе `libplugins_tls_qopensslbackend_arm64-v8a.so`, найденный в обеих реальных 0.9.2 APK. Проверяет фактические ELF64/AArch64 заголовки всех .so, обязательные Core/Gui/Network/Widgets, Android platform plugin и C++ runtime.
 - Необязательный dedicated debug keystore из GitHub Actions secret; apksigner сверяет отпечаток с заданным сертификатом. Без секрета сборка по-прежнему возможна, стабильное обновление не гарантировано. [Настройка](docs/ANDROID_SIGNING.md).
@@ -150,7 +157,7 @@ ctest --test-dir build -C Release --output-on-failure
 - Android-сервер: напоминания и экспериментальный Device Owner для выбранных игр; весь телефон, системные приложения и экстренная связь не блокируются данным кодом. Принудительное завершение может оставить DPM-политику: предусмотрено явное локальное снятие, которое ещё требует проверки.
 
 ## Проверки
-Переносимые тесты: CMake с -DCORE_ONLY=ON, либо компиляция tests/timer.cpp, tests/session.cpp, tests/wire.cpp, tests/time_state.cpp, tests/vault_transaction.cpp, tests/server_session.cpp, tests/write_queue.cpp, tests/client_state.cpp, tests/server_runtime.cpp, tests/reminder_service.cpp, tests/local_control.cpp компилятором C++20. Qt-тесты auth, network, storage, async_worker и service_integration регистрируются на настольной сборке. network проверяет discovery, сопряжения, повреждённые настройки, обмен, два TCP-сервера на loopback с разными ключами и смену ключа, без системной блокировки и выключения. Результаты текущей среды — TEST_REPORT_0.9.3.md; отчёты прежних версий сохранены только как история.
+Переносимые тесты: CMake с -DCORE_ONLY=ON, либо компиляция tests/timer.cpp, tests/session.cpp, tests/wire.cpp, tests/time_state.cpp, tests/vault_transaction.cpp, tests/server_session.cpp, tests/write_queue.cpp, tests/client_state.cpp, tests/server_runtime.cpp, tests/reminder_service.cpp, tests/local_control.cpp компилятором C++20. Qt-тесты auth, network, storage, async_worker и service_integration регистрируются на настольной сборке. network проверяет discovery, сопряжения, повреждённые настройки, обмен, два TCP-сервера на loopback с разными ключами и смену ключа, без системной блокировки и выключения. Результаты текущей среды — TEST_REPORT_0.9.4.md; отчёты прежних версий сохранены только как история.
 
 ## Ограничения измерения времени и восстановления
 Системные часы не являются доверенным независимым источником времени. Перевод вперёд может сократить лимит; перевод назад при работающем сервере не прибавляет время, а обнаруженный откат при перезапуске требует подтверждения родителя. Удаление/восстановление старой копии профиля пользователем с доступом к нему не предотвращается. В случае ошибок записи автоматическое выключение пропускается, а применённая в памяти команда может быть подтверждена сетью даже если состояние не сохранилось; интерфейс сервера показывает ошибку. При невозможности открыть контейнер ключа программа не перезаписывает его и не запускает сетевое управление. Не переносить Windows-контейнер DPAPI между пользователями/ПК; новый компьютер следует сопрягать отдельно. Перед изменением версии сохраните резервную копию прежних настроек; данная версия не поддерживает автоматический откат нового формата на 0.5.0 или 0.4.2.
