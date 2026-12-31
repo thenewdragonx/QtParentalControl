@@ -11,6 +11,9 @@ for f in ['CMakeLists.txt','QtParentalControl.pro','app.manifest','windows.rc','
 c=(root/'CMakeLists.txt').read_text()
 code=parts[0]*10000+parts[1]*100+parts[2]
 assert c.count(f'QT_ANDROID_VERSION_CODE {code}')==2
+assert c.count('qt_import_plugins(${_qpc_android_target} EXCLUDE_BY_TYPE tls)')==1
+assert c.index('set(_qpc_android_target parent_client)') < c.index('qt_import_plugins(${_qpc_android_target} EXCLUDE_BY_TYPE tls)')
+assert 'QT_ANDROID_DEPLOYMENT_DEPENDENCIES' not in c
 assert (root/'QtParentalControl.pro').read_text().count(f'ANDROID_VERSION_CODE = {code}')==2
 assert (root/'windows.rc').read_text().count('VERSION '+','.join(map(str,(*parts,0))))==2
 assert '/MANIFESTINPUT' not in c

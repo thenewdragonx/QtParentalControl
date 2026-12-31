@@ -59,4 +59,19 @@ assert "build/parent_server.exe $server[0].FullName" in windows
 assert "dist/parent_server.exe" in windows
 quality="\n".join(x.get("run","") for x in docs["quality"]["jobs"]["quality"]["steps"])
 assert "tests/test_ci_platforms.py" in quality
+assert "tests/test_android_ci_signing.py" in quality
+# Dedicated optional test key, passed only to Android signing preparation.
+secret="QPC_BETA_DEBUG_KEYSTORE_B64"
+ref="${{ secrets."+secret+" }}"
+assert android["on"]["workflow_call"]["secrets"][secret]["required"]=="false"
+assert gate["android"]["secrets"]=={secret:ref}
+signing=[i for i,x in enumerate(steps) if "scripts/android_ci_signing.py" in x.get("run","")]
+build=[i for i,x in enumerate(steps) if "cmake --build build-android --target apk" in x.get("run","")]
+audit=[i for i,x in enumerate(steps) if "scripts/ci_checks.py apk" in x.get("run","")]
+assert len(signing)==len(build)==len(audit)==1
+assert qtinstall[0]<signing[0]<build[0]<audit[0]
+assert steps[signing[0]]["env"]=={secret:ref}
+assert all(secret not in x.get("env",{}) for i,x in enumerate(steps) if i!=signing[0])
+assert "--expected-signer" in steps[audit[0]]["run"]
+assert "QPC_EXPECTED_SIGNER" in steps[audit[0]]["run"]
 print("6 workflow YAML files; manual dispatch/reusable jobs, permissions, matrix, logs and test gates: PASS")

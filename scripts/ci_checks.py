@@ -7,6 +7,7 @@ Native tool output is captured for the build log; tool failures are fatal.
 import argparse
 import re
 import subprocess
+import struct
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
@@ -60,11 +61,24 @@ def is_ssl(name):
     base=re.split(r"[/\\]",name)[-1]
     return bool(SSL_LIBRARY.fullmatch(base))
 
+def is_tls_plugin(name):
+    """Qt deploys Android plugins as libplugins_<type>_<name>_<abi>.so."""
+    parts=re.split(r"[/\\]",name.lower())
+    base=parts[-1]
+    if not base:
+        return False
+    return (base.startswith("libplugins_tls_")
+            or any(part=="tls" for part in parts[:-1])
+            or bool(re.fullmatch(r"(?:lib)?q(?:openssl|schannel|securetransport|certonly)backend(?:[._-].*)",base)))
+
+def forbidden_ssl(name):
+    return is_ssl(name) or is_tls_plugin(name)
+
 def verify_imports(kind,output):
     deps=deps_from_output(kind,output)
     require(deps,"No recognized direct dependency entries; refusing a false pass")
-    bad=[d for d in deps if is_ssl(d)]
-    require(not bad,"OpenSSL direct import(s): "+", ".join(bad))
+    bad=[d for d in deps if forbidden_ssl(d)]
+    require(not bad, "OpenSSL/TLS plugin direct import(s): "+", ".join(bad))
     print(f"Direct dependency audit: {len(deps)} entries; no OpenSSL library imports")
     return deps
 
@@ -76,9 +90,9 @@ def native(kind,paths,bundle=None,tool=None):
     candidates=list(paths)
     if bundle:
         require(bundle.is_dir(),f"Bundle missing: {bundle}")
-        bad=[str(p.relative_to(bundle)) for p in bundle.rglob("*") if p.is_file() and is_ssl(p.name)]
-        require(not bad,"Bundled OpenSSL libraries: "+", ".join(bad))
-        print("Bundle names: no OpenSSL runtime libraries")
+        bad=[str(p.relative_to(bundle)) for p in bundle.rglob("*") if p.is_file() and forbidden_ssl(str(p.relative_to(bundle)))]
+        require(not bad, "Bundled OpenSSL libraries/TLS plugins: "+", ".join(bad))
+        print("Bundle names: no OpenSSL runtime libraries or TLS plugins")
         if kind in ("pe-gnu","pe-msvc"):
             candidates += sorted(p for p in bundle.rglob("*") if p.is_file() and p.suffix.lower()==".dll")
     seen=set()
@@ -121,31 +135,63 @@ def verify_badging(output,role,version=None,code=None):
         require("android.permission.FOREGROUND_SERVICE" not in permissions,"Client unexpectedly declares foreground service")
     print(f"APK metadata: {expected}, version {version} ({code}), arm64-v8a, SDK 28/36")
 
+def verify_elf_arm64(header):
+    # ELF64 little-endian ET_DYN / AArch64: verify the actual binary, not just
+    # the ABI encoded in the APK path or aapt output.
+    require(len(header)>=64 and header[:7]==b"\x7fELF\x02\x01\x01",
+            "Invalid ELF64 little-endian shared library")
+    kind,machine,version=struct.unpack_from("<HHI",header,16)
+    require((kind,machine,version)==(3,183,1),
+            "Native APK member is not an AArch64 ELF shared library")
+
+def verify_signer(output,expected_sha256=None):
+    hits=re.findall(r"^Signer #(\d+) certificate SHA-256 digest: ([0-9a-fA-F]{64})\s*$",
+                    output,re.M)
+    require(len(hits)==1 and hits[0][0]=="1","Expected exactly one verified APK certificate")
+    actual=hits[0][1].lower()
+    if expected_sha256:
+        require(re.fullmatch(r"[0-9a-fA-F]{64}",expected_sha256) is not None,
+                "Invalid expected signer SHA-256")
+        require(actual==expected_sha256.lower(),"APK signer differs from configured CI test key")
+    print(f"APK signer SHA-256: {actual} ({'configured test key' if expected_sha256 else 'not pinned'})")
+    return actual
+
 def verify_apk_members(z,role):
     members=z.namelist()
     require(len(members)==len(set(members)),"Duplicate APK ZIP member")
     require(z.testzip() is None,"Corrupt ZIP member")
     require("AndroidManifest.xml" in members and "classes.dex" in members,"Missing manifest or DEX")
-    native_files=[x for x in members if x.startswith("lib/") and x.endswith(".so")]
+    bad=[x for x in members if forbidden_ssl(x)]
+    require(not bad,"APK bundles OpenSSL/TLS plugin: "+", ".join(bad))
+    native_files=[x for x in members if x.lower().endswith(".so")]
     require(native_files,"APK contains no native code")
-    require(all(PurePosixPath(x).parts[1]=="arm64-v8a" for x in native_files),"Unexpected APK ABI")
+    require(all(len(PurePosixPath(x).parts)==3 and x.startswith("lib/arm64-v8a/")
+                and x==str(PurePosixPath(x)) and "\\" not in x and x.endswith(".so") for x in native_files),
+            "Unexpected APK ABI or native member path")
     main=ROLES[role][1]
     other=ROLES["SERVER" if role=="CLIENT" else "CLIENT"][1]
+    basenames={PurePosixPath(x).name for x in native_files}
     is_main=lambda x,t:PurePosixPath(x).name in (f"lib{t}.so",f"lib{t}_arm64-v8a.so")
     main_files=[x for x in native_files if is_main(x,main)]
     require(len(main_files)==1,"Expected exactly one native library for selected role")
     require(not any(is_main(x,other) for x in native_files),"Other role's native library is present")
-    bad=[x for x in native_files if is_ssl(x)]
-    require(not bad,"APK bundles OpenSSL: "+", ".join(bad))
-    for module in ("Core","Network","Widgets"):
-        require(any(PurePosixPath(x).name in (f"libQt6{module}.so",f"libQt6{module}_arm64-v8a.so")
-                    for x in native_files),f"APK missing Qt6{module}")
+    for module in ("Core","Gui","Network","Widgets"):
+        require(any(f"libQt6{module}{suffix}.so" in basenames for suffix in ("","_arm64-v8a")),
+                f"APK missing Qt6{module}")
+    require("libc++_shared.so" in basenames,"APK missing Android C++ runtime")
+    require("libplugins_platforms_qtforandroid_arm64-v8a.so" in basenames,
+            "APK missing Android platform plugin")
+    for member in native_files:
+        with z.open(member) as f:
+            try:verify_elf_arm64(f.read(64))
+            except ValueError as e:raise ValueError(f"{member}: {e}") from e
+    print(f"APK contents: {len(native_files)} AArch64 ELF libraries; no OpenSSL runtime or Qt TLS plugins")
     return main_files[0]
 
-def apk(path,role,aapt,apksigner,readelf):
+def apk(path,role,aapt,apksigner,readelf,expected_signer=None):
     require(path.is_file(),f"APK missing: {path}")
     verify_badging(checked_run([aapt,"dump","badging",path]),role)
-    checked_run([apksigner,"verify","--print-certs",path])
+    verify_signer(checked_run([apksigner,"verify","--print-certs",path]),expected_signer)
     with ZipFile(path) as z:
         main=verify_apk_members(z,role)
         libs=[main]+[x for x in z.namelist() if x!=main and x.startswith("lib/") and x.endswith(".so")]
@@ -166,12 +212,13 @@ def cli(argv=None):
     n.add_argument("--bundle",type=Path);n.add_argument("--tool");n.add_argument("binaries",type=Path,nargs="+")
     a=sub.add_parser("apk");a.add_argument("--role",required=True,choices=tuple(ROLES))
     for opt in ("aapt","apksigner","readelf"):a.add_argument("--"+opt,required=True)
+    a.add_argument("--expected-signer",help="Optional SHA-256 certificate fingerprint")
     a.add_argument("path",type=Path)
     args=p.parse_args(argv)
     try:
         if args.command=="ctest":check_ctest(args.xml,args.expected)
         elif args.command=="native":native(args.kind,args.binaries,args.bundle,args.tool)
-        else:apk(args.path,args.role,args.aapt,args.apksigner,args.readelf)
+        else:apk(args.path,args.role,args.aapt,args.apksigner,args.readelf,args.expected_signer)
     except (ValueError,OSError,ET.ParseError,subprocess.TimeoutExpired,RuntimeError,BadZipFile) as e:
         print("CI check failed: "+str(e),file=sys.stderr)
         return 1
